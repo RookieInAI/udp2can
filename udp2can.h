@@ -52,7 +52,7 @@ T_BOOL kbspRawCanRecv(UINT8 devNum,T_CAN_DFRAME *canData);
 typedef struct {
     uint16_t current_frame;  // 当前帧序号(从0开始) //
     // uint16_t total_frames;   // 第0帧 用两个字节表示 数据总帧数； 再用两个字节存储 校验和 // 最后一帧, 两个字节 给出数据的长度
-} __attribute__((packed)) can_udp_header_t; // FF 开头 表示 ACK帧 后续两个自己表示当前需要的帧号
+} __attribute__((packed)) can_udp_header_t; // FF 开头 表示 ACK帧 最后两个字节表示当前需要的帧号// 如果最后两位 是FF，则意味着需要重传整个包
 
 
 /*
@@ -76,6 +76,8 @@ typedef struct {
     uint16_t total_frames; // 包总帧数
     uint8_t retry_count; // 重试次数
     uint16_t send_start_frame_no; // 需要发送的帧/当前已经接收到的ACK携带帧号 - 1，默认是0// 如果接收到的ACK帧的帧号 - 1 == 需要发送的帧，send_start_frame_no ++
+    uint16_t remaining; // 剩余字节数量
+    uint8_t quick_retry_count;// 快速重传计数
     //    struct timeval last_send_time; // 最后一次发送时间
     int acked; // 是否已确认
 } packet_state_t;
@@ -92,6 +94,7 @@ typedef struct {
     uint16_t received_frames_count;
     uint8_t data_buffer[MAX_FRAME_COUNT * 11];
     uint16_t checksum;
+    uint16_t last_checked_frame;
     //    struct timeval last_receive_time;
 } reassembly_buffer_t;
 
@@ -115,7 +118,7 @@ void process_data_frame(uint8_t* can_frame_data);
 // 构造ACK帧
 void construct_ack_frame(uint8_t* can_frame_data, uint8_t packet_id);
 // 发送ACK帧
-void send_ack_frame();
+void send_ack_frame(uint16_t frame_id);
 
 // 处理ACK帧
 void process_ack_frame(uint8_t* can_frame_data);

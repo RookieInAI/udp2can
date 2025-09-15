@@ -68,6 +68,23 @@ void process_data_frame(uint8_t* can_frame_data) {
 	}
 	buf->received_frames_bitmap[byte_index] |= (1 << bit_index);
 
+	// 更新 last_checked_frame
+	if (current_frame == buf->last_checked_frame)
+	{
+		buf->last_checked_frame += 1;
+		for (; buf->last_checked_frame< buf->total_frames; buf->last_checked_frame++)
+		{
+			byte_index = buf->last_checked_frame / 8;
+			bit_index = buf->last_checked_frame % 8;
+			if (!(buf->received_frames_bitmap[byte_index] & (1 << bit_index)))
+			{
+				buf->last_checked_frame++;
+			}
+		}
+	}
+	// 发送一个ACK帧， 帧号填充buf->last_checked_frame
+	send_ack_frame(buf->last_checked_frame);
+
 	// 检查是否已接收所有帧
 	int all_received = buf->received_frames_count == buf->total_frames;
 
@@ -78,6 +95,7 @@ void process_data_frame(uint8_t* can_frame_data) {
 		memcpy(buf->data_buffer + data_len, &buf->checksum, 2);
 
 		if (!verify_crc16(buf->data_buffer, data_len + 2)) {
+			send_ack_frame(0xFFFF);
 			printk("%s %d %s\n", __func__, __LINE__, "当前包校验失败，等待重发");
 			return;
 		}
@@ -85,7 +103,7 @@ void process_data_frame(uint8_t* can_frame_data) {
 		//        udp_if->send(buf->data_buffer, data_len);
 //		send_data_buffer(buf->data_buffer, data_len);
 
-		send_ack_frame();
+		send_ack_frame(buf->last_checked_frame);
 //		send_data_buffer(buf->data_buffer, data_len);
 
 		buf->active = 0;
@@ -96,7 +114,8 @@ void process_data_frame(uint8_t* can_frame_data) {
 	}
 }
 
-void send_ack_frame() {
+void send_ack_frame(uint16_t frame_id) {
+	// TODO 增加一个帧号
 	T_CAN_DFRAME frame;
 	printk("%s %d %s\n", __func__, __LINE__, "发送ACK");
 	// 设置CAN帧ID
@@ -104,7 +123,8 @@ void send_ack_frame() {
 	frame.id = 1;
 	frame.length = 8;// 总是使用8字节数据长度
 
-	memset(frame.data, 0xFF, 8);
+	memset(frame.data, 0xFF, 6);
+	memcpy(frame.data, &frame_id, 2);
 	int i;
 	for(i = 0; i < 8; i++)
 	{
@@ -116,28 +136,28 @@ void send_ack_frame() {
 	printk("%s %d %s\n", __func__, __LINE__, "发送ACK，完毕");
 }
 
-void send_data_buffer(uint8_t* data, uint16_t data_len) {
-	T_CAN_DFRAME frame;
-	printk("%s %d %s\n", __func__, __LINE__, "发送当前包内容");
-	printk("%s %d 当前包长度 %d\n", __func__, __LINE__, data_len);
-	// 设置CAN帧ID
-	frame.format = 1;
-	frame.id = 1;
-	frame.length = 8;// 总是使用8字节数据长度
-
-	while (data_len >= 8) {
-		memcpy(frame.data, data, 8);
-		data += 8;
-		kbspRawCanSend(0, &frame);
-	}
-	if (data_len != 0) {
-		memset(frame.data, 0, 8);
-		memcpy(frame.data, data, data_len);
-		frame.length = data_len;
-		kbspRawCanSend(0, &frame);
-	}
-	printk("%s %d %s\n", __func__, __LINE__, "当前包发送完成");
-}
+// void send_data_buffer(uint8_t* data, uint16_t data_len) {
+// 	T_CAN_DFRAME frame;
+// 	printk("%s %d %s\n", __func__, __LINE__, "发送当前包内容");
+// 	printk("%s %d 当前包长度 %d\n", __func__, __LINE__, data_len);
+// 	// 设置CAN帧ID
+// 	frame.format = 1;
+// 	frame.id = 1;
+// 	frame.length = 8;// 总是使用8字节数据长度
+//
+// 	while (data_len >= 8) {
+// 		memcpy(frame.data, data, 8);
+// 		data += 8;
+// 		kbspRawCanSend(0, &frame);
+// 	}
+// 	if (data_len != 0) {
+// 		memset(frame.data, 0, 8);
+// 		memcpy(frame.data, data, data_len);
+// 		frame.length = data_len;
+// 		kbspRawCanSend(0, &frame);
+// 	}
+// 	printk("%s %d %s\n", __func__, __LINE__, "当前包发送完成");
+// }
 
 // 清理超时的重组缓冲区
 //void cleanup_timed_out_buffers(reassembly_buffer_t** reassembly_buffers) {
