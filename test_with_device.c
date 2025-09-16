@@ -11,7 +11,13 @@
 #include <unistd.h>
 #include <arpa/inet.h>
 #include "udp2can.h"
+#include <stdio.h>
+#include <stdlib.h>
+#include <time.h>
 
+int rand_range(int min, int max) {
+    return rand() % (max - min + 1) + min;
+}
 
 // 1个 socket
 int sockfd_1;
@@ -28,6 +34,12 @@ Machine local_machine[2]={
     {"10.3.1.132", 36572},
     {"127.0.0.1", 11120}
 };
+
+// Machine local_machine[2]={
+//     {"127.0.0.1", 11121},
+//     {"127.0.0.1", 11120}
+// };
+
 
 // 打印 socket 当前绑定的 IP 和端口
 void print_bound_address(int sockfd) {
@@ -69,6 +81,17 @@ int init_server() {
 // 向 PC 发送 数据
 // 向设备发送帧  kbspRawCanSend
 T_BOOL kbspRawCanSend(UINT8 devNum, T_CAN_DFRAME *canData) {
+    // 模拟丢包率 百分之10的概率
+    // int rand_num = rand_range(0, 100);
+    // if (rand_num < 10) {
+    //     printf("模拟丢包\n");
+    //     if (canData->data[0] == 0xFF) {
+    //         printf("先不丢 ACK帧\n");
+    //     }
+    //     else {
+    //         return 0;
+    //     }
+    // }
     // 根据设备号向 指定ip 发送数据
     int sockfd = sockfd_1;
     struct sockaddr_in addr;
@@ -76,7 +99,7 @@ T_BOOL kbspRawCanSend(UINT8 devNum, T_CAN_DFRAME *canData) {
     addr.sin_addr.s_addr = inet_addr(local_machine[devNum].ip);
     addr.sin_port = htons(local_machine[devNum].port);
     int res = sendto(sockfd, canData->data, 8, 0, (struct sockaddr*)&addr, sizeof(addr));
-    return res >= 0;
+    return res;
 }
 
 
@@ -91,12 +114,11 @@ T_BOOL kbspRawCanRecv(UINT8 devNum,T_CAN_DFRAME *canData) {
     // addr.sin_addr.s_addr = inet_addr(local_machine[devNum].ip);
     // addr.sin_port = htons(local_machine[devNum].port);
     socklen_t addrlen = sizeof(addr);
-    int res = recvfrom(sockfd, canData->data, 8, 0, (struct sockaddr*)&addr, &addrlen);
-    // 如果ip port 不符合 返回 0
-    if (addr.sin_addr.s_addr != inet_addr(local_machine[devNum].ip) || addr.sin_port != htons(local_machine[devNum].port)) {
-        return 0;
-    }
-    return res >= 0;
+    // int res = recvfrom(sockfd, canData->data, 8, 0, (struct sockaddr*)&addr, &addrlen);
+    // 改为非阻塞 接收
+    int res = recvfrom(sockfd, canData->data, 8, MSG_DONTWAIT, (struct sockaddr*)&addr, &addrlen);
+
+    return res;
 }
 
 
@@ -118,6 +140,12 @@ int is_allowed_ip(const char* expected_ip_str, struct sockaddr_in* addr) {
     inet_aton(expected_ip_str, &expected_addr);
     return addr->sin_addr.s_addr == expected_addr.s_addr;
 }
+
+// 判断 Port 是否匹配
+int is_allowed_port(int expected_port, struct sockaddr_in* addr) {
+    return ntohs(addr->sin_port) == expected_port;
+}
+
 // 基于select 实现循环
 // 监听PC信息, 触发后 读取PC信息,然后向设备发送信息,然后循环等待设备确认,确认后回到循环
 // 监听设备信息,触发后, 读取设备信息,然后向PC发送信息,然后向设备发送确认信息,然后回到循环
@@ -131,14 +159,14 @@ int main_loop_with_select() {
     while (1) {
         FD_ZERO(&read_fds);
         FD_SET(sockfd_1, &read_fds);
-        // printk("%s %d %s\n", __func__, __LINE__, "等待事件发生\n");
-        int res = select(sockfd_1 + 1, &read_fds, NULL, NULL, &tv);
-        // printk("%s %d %s\n", __func__, __LINE__, "事件发生\n");
+        // printk(" %s %s %d %s\n", __time_str__, __func__, __LINE__, "等待事件发生\n");
+        int res = select(sockfd_1 + 1, &read_fds, NULL, NULL, NULL);
+        // printk(" %s %s %d %s\n", __time_str__, __func__, __LINE__, "事件发生\n");
         if (res < 0) {
             perror("select");
             break;
         }
-        if (FD_ISSET(sockfd_1, &read_fds)){
+        if (FD_ISSET(sockfd_1, &read_fds)) {
             struct sockaddr_in src_addr;
             socklen_t addrlen = sizeof(src_addr);
             ssize_t n = recvfrom(sockfd_1, udp_buffer, MAX_UDP_PACKET_SIZE, 0,
@@ -154,7 +182,8 @@ int main_loop_with_select() {
             T_CAN_DFRAME canData;
 
             // === 情况1：来自设备（IP=10.3.1.132），数据长度为8字节 CAN帧 ===
-            if (is_allowed_ip("10.3.1.132", &src_addr) ) {
+            // if (is_allowed_ip("10.3.1.132", &src_addr) ) {
+            if (is_allowed_port(36572, &src_addr) ) {
                 printk("%s %d Device data received len: %ld\n", __func__, __LINE__, n);
                 // memcpy(canData.data, udp_buffer, sizeof(canData));
                 // 打印 数据
@@ -170,9 +199,12 @@ int main_loop_with_select() {
                 while (i< n) {
                     if (buff_packet_states[0].active) {
                         // 处理数据
+                        printk("%s %d 处理ACK帧\n", __func__, __LINE__);
                         process_ack_frame(udp_buffer + i);
                     }
                     else {
+                        // 处理数据
+                        printk("%s %d 处理数据帧\n", __func__, __LINE__);
                         process_data_frame(udp_buffer + i);
                     }
                     i += 8;
@@ -185,7 +217,8 @@ int main_loop_with_select() {
             }
 
             // === 情况2：来自 PC（IP=127.0.0.1），任意长度 ===
-            else if (is_allowed_ip("192.168.1.159", &src_addr)) {
+            // else if (is_allowed_ip("192.168.1.159", &src_addr)) {
+            else if (is_allowed_port(11120, &src_addr)){
                 printk("%s %d PC command received (%zd bytes)\n", __func__, __LINE__, n);
                 send_udp_packet_over_can(udp_buffer, n);  // 发送给设备
             }
@@ -196,21 +229,7 @@ int main_loop_with_select() {
                        __func__, __LINE__, src_ip, src_port);
             }
         }
-        if (res== 0) {
-            // 处理重传逻辑
-            if (buff_packet_states[0].active) {
-                // 重传逻辑
-                printk("%s %d %s\n", __func__, __LINE__, "重传数据");
-                send_udp_packet_over_can(buff_packet_states->udp_data, buff_packet_states->data_len);  // 发送给设备
-                retry_count ++;
-                // usleep(2000000);
-            }
-            if (retry_count >=20) {
-                printk("%s %d %s\n", __func__, __LINE__, "重传20次后, 未收到确认, 认为重传失败");
-                buff_packet_states[0].active = 0;
-                retry_count = 0;
-            }
-        }
+
     }
     return 0;
 }

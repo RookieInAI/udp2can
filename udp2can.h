@@ -2,6 +2,7 @@
 #define _UDP2CAN_H_
 #include <stddef.h>
 #include <stdint.h>
+#include <time.h>
 #include <sys/time.h>
 // #include "kbsp.h"
 #include <stdio.h>
@@ -46,28 +47,23 @@ T_BOOL kbspRawCanRecv(UINT8 devNum,T_CAN_DFRAME *canData);
 //    uint8_t can_id;
 //} can_frame;
 
+// 一个函数 获取当前的时间  HH:MM:SS.MS
+extern char TIME_STR[20];
+void get_time_str(char* time_str);
+
+# define __time_str__ (get_time_str(TIME_STR), TIME_STR)
 
 
 /// 分片协议头结构(占用CAN数据帧的前3个字节)
 typedef struct {
     uint16_t current_frame;  // 当前帧序号(从0开始) //
     // uint16_t total_frames;   // 第0帧 用两个字节表示 数据总帧数； 再用两个字节存储 校验和 // 最后一帧, 两个字节 给出数据的长度
-} __attribute__((packed)) can_udp_header_t; // FF 开头 表示 ACK帧 最后两个字节表示当前需要的帧号// 如果最后两位 是FF，则意味着需要重传整个包
+    //帧号为FF,是ACK帧,前六个字节都是FF,最后两个字节是接收方当前缺的最小帧号
+} __attribute__((packed)) can_udp_header_t;
 
-
-/*
- * 设备上只能利用循环
- * 1. 开始发送循环
- * 2. 每次发送帧后进入接收ACK帧循环
- * 3. 接收到ACK帧后，解析
- * 4. 解析有几种情况
- *      4.1 正常+1
- *      4.2 结束
- *      4.3
- *
- */
 
 /// 发送包的状态结构
+/// 需要记录当前已经接收到的ACK 中
 typedef struct {
     int active;
     uint8_t packet_id; // 包ID
@@ -75,11 +71,18 @@ typedef struct {
     size_t data_len; // 包数据长度
     uint16_t total_frames; // 包总帧数
     uint8_t retry_count; // 重试次数
-    uint16_t send_start_frame_no; // 需要发送的帧/当前已经接收到的ACK携带帧号 - 1，默认是0// 如果接收到的ACK帧的帧号 - 1 == 需要发送的帧，send_start_frame_no ++
-    uint16_t remaining; // 剩余字节数量
-    uint8_t quick_retry_count;// 快速重传计数
     //    struct timeval last_send_time; // 最后一次发送时间
+    // uint16_t remaining;
+    uint16_t remaining_frames;
     int acked; // 是否已确认
+    uint16_t window_left; // 窗口左边界
+    int quick_retry_count;// 快速重试次数
+    int quiet_count;// 没有收到任何回复的次数
+    // 测试记录
+    // 每一帧的发送次数
+    int frame_send_counts[MAX_FRAME_COUNT];
+    // 总的发送次数
+    int total_send_count;
 } packet_state_t;
 
 
@@ -94,7 +97,7 @@ typedef struct {
     uint16_t received_frames_count;
     uint8_t data_buffer[MAX_FRAME_COUNT * 11];
     uint16_t checksum;
-    uint16_t last_checked_frame;
+    uint16_t lacked_frame_min; // 缺少的最小帧号
     //    struct timeval last_receive_time;
 } reassembly_buffer_t;
 
@@ -118,10 +121,10 @@ void process_data_frame(uint8_t* can_frame_data);
 // 构造ACK帧
 void construct_ack_frame(uint8_t* can_frame_data, uint8_t packet_id);
 // 发送ACK帧
-void send_ack_frame(uint16_t frame_id);
+void send_ack_frame(uint16_t frame_no);
 
 // 处理ACK帧
-void process_ack_frame(uint8_t* can_frame_data);
+void process_ack_frame(const uint8_t* can_frame_data);
 
 
 // 处理接收到的CAN 数据帧 第一个字节为FF 表示是ACK；ACK的第二字节如果是FF，表示 接收到的包错误，请求重传
@@ -137,4 +140,5 @@ uint16_t crc16(const uint8_t* data, size_t length);
 int verify_crc16(const void *data, size_t length);
 
 int main_loop_with_select();
+int rand_range(int min, int max);
 #endif // _UDP2CAN_H_

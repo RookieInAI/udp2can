@@ -3,7 +3,7 @@
 
 packet_state_t buff_packet_states[1];
 reassembly_buffer_t buff_reassembly_buffers[1];
-
+char TIME_STR[20];
 uint16_t calculate_checksum(const void *data, size_t length) {
     const uint8_t *ptr = (const uint8_t *)data;
     uint32_t sum = 0;  // 使用32位变量避免溢出
@@ -146,7 +146,25 @@ int verify_crc16(const void *data, size_t length) {
 
 // 1 接收帧，并且
 
+void get_time_str(char* time_str)
+{
+    // 获取表示时间的字符串
+    struct timespec ts;
+    struct tm *timeinfo;
 
+    // 获取当前时间（纳秒精度）
+    clock_gettime(CLOCK_REALTIME, &ts);
+
+    // 转换为本地时间
+    timeinfo = localtime(&ts.tv_sec);
+
+    // 格式化为 HH:MM:SS:MS 格式
+    sprintf(time_str, "%02d:%02d:%02d:%03d",
+            timeinfo->tm_hour,
+            timeinfo->tm_min,
+            timeinfo->tm_sec,
+            (int)(ts.tv_nsec / 1000000)); // 纳秒转换为毫秒
+}
 
 
 
